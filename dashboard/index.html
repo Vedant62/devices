@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Device Tracker</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <header id="header">
+    <span id="app-title">Device Tracker</span>
+    <div id="conn-pill">
+      <span id="conn-dot" class="disconnected"></span>
+      <span id="conn-label">Connecting…</span>
+    </div>
+  </header>
+
+  <div id="body">
+    <aside id="sidebar">
+
+      <!-- Live stats -->
+      <div class="sb-section">
+        <h3>Live</h3>
+        <div class="stat-row"><span class="lbl">Device</span>    <span class="val" id="s-device">—</span></div>
+        <div class="stat-row"><span class="lbl">Battery</span>   <span class="val" id="s-battery">—</span></div>
+        <div class="stat-row"><span class="lbl">Accuracy</span>  <span class="val" id="s-accuracy">—</span></div>
+        <div class="stat-row"><span class="lbl">Updated</span>   <span class="val" id="s-updated">—</span></div>
+        <div class="stat-row"><span class="lbl">Lat / Lon</span> <span class="val" id="s-coords">—</span></div>
+        <button id="btn-center" onclick="centerOnDevice()">Center map on device</button>
+      </div>
+
+      <!-- History -->
+      <div class="sb-section">
+        <h3>History</h3>
+        <label>Device</label>
+        <select id="hist-device"><option value="phone">phone</option></select>
+        <label>From</label>
+        <input type="datetime-local" id="hist-from">
+        <label>To</label>
+        <input type="datetime-local" id="hist-to">
+        <div class="btn-row">
+          <button class="btn-primary"    id="btn-show-trail"  onclick="showTrail()">Show trail</button>
+          <button class="btn-secondary"  id="btn-clear-trail" onclick="clearTrail()" disabled>Clear</button>
+        </div>
+        <div id="hist-status"></div>
+      </div>
+
+      <!-- Reset -->
+      <div class="sb-section">
+        <h3>Database</h3>
+        <button class="btn-danger" style="width:100%" onclick="resetDB()">Reset all data</button>
+      </div>
+
+    </aside>
+
+    <div id="map"></div>
+  </div>
+
+</div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script src="app.js"></script>
+</body>
+</html>

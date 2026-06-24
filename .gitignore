@@ -1,0 +1,18 @@
+# Android — build outputs and local machine config
+android/local.properties
+android/.gradle/
+android/app/build/
+android/build/
+*.apk
+*.aab
+
+# Bridge — dependencies and the live SQLite database (contains real location data)
+bridge/node_modules/
+bridge/locations.db
+
+# Claude Code session state
+.claude/
+
+# macOS
+.DS_Store
+**/.DS_Store
