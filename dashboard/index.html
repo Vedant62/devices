@@ -46,6 +46,15 @@
           <button class="btn-secondary"  id="btn-clear-trail" onclick="clearTrail()" disabled>Clear</button>
         </div>
         <div id="hist-status"></div>
+        <!-- Legend: shown only while a trail is active -->
+        <div id="hist-legend" style="display:none; margin-top:10px">
+          <div style="height:6px;border-radius:3px;
+                      background:linear-gradient(to right,#2196f3,#8e24aa,#f44336)"></div>
+          <div style="display:flex;justify-content:space-between;
+                      font-size:10px;color:#6060a0;margin-top:3px">
+            <span>Earlier</span><span>Later</span>
+          </div>
+        </div>
       </div>
 
       <!-- Reset -->

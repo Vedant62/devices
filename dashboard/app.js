@@ -72,16 +72,57 @@ function centerOnDevice() {
   }
 }
 
-// ── History trail (separate amber overlay) ────────────────────────────────
+// ── History trail — smooth gradient overlay ───────────────────────────────
+//
+// Color encodes time: blue (earliest) → purple (midway) → red (latest).
+// Overlapping to/fro paths get distinct colors automatically because they
+// happen at different times within the selected window.
 
-let histTrail   = null;
-let histMarkers = [];
+let histSegments = [];   // one L.polyline per GPS segment
+let histMarkers  = [];
+
+// Interpolate blue→purple→red based on progress t ∈ [0,1].
+function trailColor(t) {
+  const stops = [
+    [0.0,  [33,  150, 243]],  // #2196f3 blue
+    [0.5,  [142, 36,  170]],  // #8e24aa purple
+    [1.0,  [244, 67,  54 ]],  // #f44336 red
+  ];
+  for (let i = 0; i < stops.length - 1; i++) {
+    const [t0, c0] = stops[i];
+    const [t1, c1] = stops[i + 1];
+    if (t <= t1) {
+      const s = (t - t0) / (t1 - t0);
+      const r = Math.round(c0[0] + (c1[0] - c0[0]) * s);
+      const g = Math.round(c0[1] + (c1[1] - c0[1]) * s);
+      const b = Math.round(c0[2] + (c1[2] - c0[2]) * s);
+      return `rgb(${r},${g},${b})`;
+    }
+  }
+  return 'rgb(244,67,54)';
+}
+
+// Catmull-Rom spline: smooth interpolated points for the segment p1→p2,
+// using p0 and p3 as neighbouring control points.
+function catmullRomSegment(p0, p1, p2, p3, steps = 24) {
+  const pts = [];
+  for (let k = 0; k <= steps; k++) {
+    const t = k / steps, t2 = t * t, t3 = t2 * t;
+    pts.push([
+      0.5 * ((2*p1[0]) + (-p0[0]+p2[0])*t + (2*p0[0]-5*p1[0]+4*p2[0]-p3[0])*t2 + (-p0[0]+3*p1[0]-3*p2[0]+p3[0])*t3),
+      0.5 * ((2*p1[1]) + (-p0[1]+p2[1])*t + (2*p0[1]-5*p1[1]+4*p2[1]-p3[1])*t2 + (-p0[1]+3*p1[1]-3*p2[1]+p3[1])*t3),
+    ]);
+  }
+  return pts;
+}
 
 function clearTrail() {
-  if (histTrail)   { map.removeLayer(histTrail); histTrail = null; }
+  histSegments.forEach(s => map.removeLayer(s));
+  histSegments = [];
   histMarkers.forEach(m => map.removeLayer(m));
   histMarkers = [];
   el('hist-status').textContent = '';
+  el('hist-legend').style.display = 'none';
   el('btn-clear-trail').disabled = true;
 }
 
@@ -119,33 +160,82 @@ async function showTrail() {
       return;
     }
 
-    const latlngs = points.map(p => [p.lat, p.lon]);
+    const ll = points.map(p => [p.lat, p.lon]);
+    const n  = ll.length;
 
-    histTrail = L.polyline(latlngs, { color: '#ff9800', weight: 3, opacity: 0.85 }).addTo(map);
+    // ── Road snapping via OSRM map-matching ──────────────────────────────────
+    // Coordinates are sent to OSRM's public server. Falls back to Catmull-Rom
+    // if OSRM is unreachable, returns an error, or there are >100 points.
+    let pathCoords;
+    let matchLabel = '· raw GPS';
 
-    const pinIcon = (color, label) => L.divIcon({
-      className: '',
-      html: `<div style="width:12px;height:12px;border-radius:50%;background:${color};
-                         border:2px solid #fff;box-shadow:0 0 6px ${color}99"
-                  title="${label}"></div>`,
-      iconSize: [12, 12], iconAnchor: [6, 6],
-    });
+    if (n <= 100) {
+      try {
+        const coordStr = points.map(p => `${p.lon},${p.lat}`).join(';');
+        const tsStr    = points.map(p => p.timestamp).join(';');
+        const osrmRes  = await fetch(
+          `https://router.project-osrm.org/match/v1/driving/${coordStr}` +
+          `?timestamps=${tsStr}&overview=full&geometries=geojson`,
+          { signal: AbortSignal.timeout(8000) }
+        );
+        const osrm = await osrmRes.json();
+        if (osrm.code === 'Ok' && osrm.matchings?.length) {
+          // Concatenate all matched segments (OSRM may split on gaps).
+          pathCoords = osrm.matchings.flatMap(m =>
+            m.geometry.coordinates.map(([lon, lat]) => [lat, lon])
+          );
+          matchLabel = '· road-matched';
+        }
+      } catch { /* timeout or offline — fall through to Catmull-Rom */ }
+    }
 
-    const first = points[0], last = points[points.length - 1];
+    // Catmull-Rom fallback: smooth curves through raw GPS points.
+    if (!pathCoords) {
+      pathCoords = [];
+      for (let i = 0; i < n - 1; i++) {
+        const p0 = ll[Math.max(0, i - 1)], p1 = ll[i];
+        const p2 = ll[i + 1], p3 = ll[Math.min(n - 1, i + 2)];
+        catmullRomSegment(p0, p1, p2, p3).forEach(pt => pathCoords.push(pt));
+      }
+      pathCoords.push(ll[n - 1]);
+    }
 
-    const mStart = L.marker([first.lat, first.lon], { icon: pinIcon('#4caf50', 'Start') })
-      .bindPopup(`<b>Start</b><br>${fmtTime(first.timestamp)}`)
-      .addTo(map);
+    // ── Draw gradient in 20 equal-sized chunks ────────────────────────────────
+    const NUM_CHUNKS = 20;
+    const chunkSize  = Math.ceil(pathCoords.length / NUM_CHUNKS);
+    for (let i = 0; i < NUM_CHUNKS; i++) {
+      const slice = pathCoords.slice(i * chunkSize, (i + 1) * chunkSize + 1);
+      if (slice.length < 2) continue;
+      histSegments.push(
+        L.polyline(slice, {
+          color: trailColor(i / (NUM_CHUNKS - 1)),
+          weight: 4, opacity: 0.92, lineJoin: 'round', lineCap: 'round',
+        }).addTo(map)
+      );
+    }
 
-    const mEnd = L.marker([last.lat, last.lon], { icon: pinIcon('#f44336', 'End') })
-      .bindPopup(`<b>End</b><br>${fmtTime(last.timestamp)}`)
-      .addTo(map);
+    // ── Start / end pins ──────────────────────────────────────────────────────
+    const pinIcon = (color, label, ts) => L.marker(
+      [points[label === 'Start' ? 0 : n - 1].lat,
+       points[label === 'Start' ? 0 : n - 1].lon],
+      { icon: L.divIcon({
+          className: '',
+          html: `<div style="width:13px;height:13px;border-radius:50%;background:${color};
+                             border:2.5px solid #fff;box-shadow:0 0 7px ${color}bb"></div>`,
+          iconSize: [13,13], iconAnchor: [6.5,6.5],
+        }),
+      }
+    ).bindPopup(`<b>${label}</b><br>${fmtTime(ts)}`).addTo(map);
 
-    histMarkers = [mStart, mEnd];
+    histMarkers = [
+      pinIcon(trailColor(0), 'Start', points[0].timestamp),
+      pinIcon(trailColor(1), 'End',   points[n - 1].timestamp),
+    ];
 
-    map.flyToBounds(histTrail.getBounds(), { padding: [40, 40], maxZoom: 16 });
+    map.flyToBounds(L.latLngBounds(pathCoords), { padding: [40, 40], maxZoom: 16 });
 
-    el('hist-status').textContent = `${points.length} point${points.length !== 1 ? 's' : ''}`;
+    el('hist-status').textContent = `${n} point${n !== 1 ? 's' : ''} ${matchLabel}`;
+    el('hist-legend').style.display = 'block';
     el('btn-clear-trail').disabled = false;
   } catch (err) {
     el('hist-status').textContent = `Error: ${err.message}`;
